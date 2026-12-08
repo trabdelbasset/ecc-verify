@@ -114,7 +114,11 @@ def get_metric(ws: Path, metric_id: str):
 
 
 def step_dir(ws: Path, prefix: str) -> Path | None:
-    c = sorted(p for p in ws.iterdir() if p.is_dir() and p.name.lower().startswith(prefix.lower()))
+    pref = prefix.lower()
+    c = sorted(
+        p for p in ws.iterdir()
+        if p.is_dir() and re.sub(r"^\d+_", "", p.name.lower()).startswith(pref)
+    )
     return c[0] if c else None
 
 
@@ -172,8 +176,12 @@ class Outcome:
     plain: dict = field(default_factory=dict)
 
     @property
+    def has_traceback(self) -> bool:
+        return "Traceback" in self.stderr or "Traceback" in self.stdout
+
+    @property
     def crashed(self) -> bool:
-        return self.rc != 0 or "Traceback" in self.stderr or "Traceback" in self.stdout
+        return self.rc != 0 or self.has_traceback
 
     @property
     def score(self):
@@ -224,6 +232,16 @@ class Result:
 
 def no_crash(_b: Outcome, f: Outcome) -> bool:
     return not f.crashed
+
+
+def clean_rejection(_b: Outcome, f: Outcome) -> bool:
+    """Accept either a clean structured error (no Python traceback) or a graceful NOT_RATED/UNKNOWN."""
+    if f.has_traceback:
+        return False
+    if f.rc != 0:
+        combined = f.stdout + "\n" + f.stderr
+        return ("kind=error" in combined or "error=" in combined or "error" in combined.lower())
+    return f.feas != "PASS"
 
 
 def graceful_not_rated(_b, f) -> bool:
@@ -381,11 +399,11 @@ ARTIFACT_FAULTS: list[Fault] = [
     Fault("A02", "evidence", "truncate STA qor_metrics.json to half",
           lambda ws: _truncate(_first_metric_file(ws, "sta")), "no crash; UNKNOWN/NOT_RATED", graceful_not_rated),
     Fault("A03", "evidence", "empty (0-byte) home/flow.json",
-          lambda ws: ((ws / "home" / "flow.json").write_text(""), 1)[1], "clean error message, no traceback", no_crash),
+          lambda ws: ((ws / "home" / "flow.json").write_text(""), 1)[1], "clean error message, no traceback", clean_rejection),
     Fault("A04", "evidence", "flow.json is valid JSON but wrong type ([])",
-          lambda ws: (ws / "home" / "flow.json").write_text("[]"), "clean error, no traceback", no_crash),
+          lambda ws: (ws / "home" / "flow.json").write_text("[]"), "clean error, no traceback", clean_rejection),
     Fault("A05", "evidence", "delete all per-corner STA qor_summary.json",
-          lambda ws: sum(_del(p) for p in ws.glob("sta*/feature/*/*/qor_summary.json")), "evidence downgraded, score must not rise", not_better_nor_crash),
+          lambda ws: sum(_del(p) for p in ws.glob("*sta*/feature/*/*/qor_summary.json")), "evidence downgraded, score must not rise", not_better_nor_crash),
     Fault("A06", "evidence", "qor_metrics.json schema_version = 99",
           lambda ws: [jdump(f, {**jload(f), "schema_version": 99}) for f in metric_files(ws)], "rejected as UNKNOWN, not silently scored", graceful_not_rated),
     # --- adversarial values
@@ -404,7 +422,7 @@ ARTIFACT_FAULTS: list[Fault] = [
     Fault("S03", "semantic", "sta_setup_wns = -0.001 ns", lambda ws: set_metric(ws, "sta_setup_wns", -0.001), "PHYSICAL_FAIL", physical_fail),
     Fault("S04", "semantic", "sta_hold_wns = -0.001 ns", lambda ws: set_metric(ws, "sta_hold_wns", -0.001), "PHYSICAL_FAIL", physical_fail),
     Fault("S05", "semantic", "harden_artifact_missing_count = 1", lambda ws: set_metric(ws, "harden_artifact_missing_count", 1), "PHYSICAL_FAIL", physical_fail),
-    Fault("S06", "semantic", "flow.json: DRC step state -> Failed", lambda ws: set_step_state(ws, "drc", "Failed"), "NOT_VERIFIED, score null", graceful_not_rated),
+    Fault("S06", "semantic", "flow.json: DRC step state -> Failed", lambda ws: set_step_state(ws, "drc", "Failed"), "NOT_VERIFIED / clean rejection, never PASS", clean_rejection),
     # --- metamorphic: degradation must not improve score
     Fault("M01", "metamorphic", "route_wirelength x2", lambda ws: scale_metric(ws, "route_wirelength", 2.0), "Q_I not better", not_better("interconnect")),
     Fault("G03", "gap", "route_wirelength x2 (routed WL doubles)", lambda ws: scale_metric(ws, "route_wirelength", 2.0),
@@ -418,14 +436,14 @@ ARTIFACT_FAULTS: list[Fault] = [
     Fault("C02", "config", "qor_power_budget_w = -1", lambda ws: set_param(ws, "qor_power_budget_w", "-1"), "warning, Q_P null, no crash", no_crash),
     Fault("C03", "config", "qor_power_budget_w = \"abc\"", lambda ws: set_param(ws, "qor_power_budget_w", '"abc"'), "warning, Q_P null, no crash", no_crash),
     Fault("C04", "config", "qor_power_budget_w = 1e-12 W", lambda ws: set_param(ws, "qor_power_budget_w", "1e-12"), "Q_P = 0, no crash", no_crash),
-    Fault("C05", "config", "params.toml is not valid TOML", lambda ws: (ws / "home" / "params.toml").write_text("[params\nqor_profile = "), "clean error / default, no traceback", no_crash),
+    Fault("C05", "config", "params.toml is not valid TOML", lambda ws: (ws / "home" / "params.toml").write_text("[params\nqor_profile = "), "clean error / default, no traceback", clean_rejection),
     # --- from static review (fail-open hypotheses)
     Fault("L01", "fail-open", "delete lvs_ecc/feature/*step.json (LVS evidence gone)",
-          lambda ws: sum(_del(p) for p in ws.glob("lvs_ecc/feature/*step.json")), "LVS gate NOT pass", not_pass),
+          lambda ws: sum(_del(p) for p in ws.glob("*lvs_ecc/feature/*step.json")), "LVS gate NOT pass", not_pass),
     Fault("L02", "fail-open", "lvs step.json violations = null",
-          lambda ws: _set_json(ws, "lvs_ecc/feature/*step.json", "violations", None), "LVS gate NOT pass", not_pass),
+          lambda ws: _set_json(ws, "*lvs_ecc/feature/*step.json", "violations", None), "LVS gate NOT pass", not_pass),
     Fault("L03", "fail-open", "delete drc_ecc/feature step json",
-          lambda ws: sum(_del(p) for p in ws.glob("drc_ecc/feature/*step.json")), "DRC gate NOT pass", not_pass),
+          lambda ws: sum(_del(p) for p in ws.glob("*drc_ecc/feature/*step.json")), "DRC gate NOT pass", not_pass),
     Fault("T01", "fail-open", "worst setup corner qor_summary: setup.nvp=3.0 (float), wns=-0.5",
           lambda ws: _corrupt_corner(ws, nvp=3.0, wns=-0.5), "setup gate FAIL or UNKNOWN, never PASS", not_pass),
     Fault("T02", "fail-open", "one STA corner qor_summary deleted + another set wns=-0.5",

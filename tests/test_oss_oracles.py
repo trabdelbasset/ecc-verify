@@ -121,11 +121,11 @@ def test_oss_checks_registered_and_coverage():
         "L3.oss.klayout_lvs",
     }
     assert expected_ids.issubset(REGISTRY)
-    assert len(REGISTRY) == 85
+    assert len(REGISTRY) == 89
     m_all = coverage_matrix()
     m_static = coverage_matrix({Layer.L0, Layer.L1, Layer.L2, Layer.L3, Layer.L5})
-    assert sum(1 for r in m_all.values() for v in r.values() if v > 0) == 95
-    assert sum(1 for r in m_static.values() for v in r.values() if v > 0) == 89
+    assert sum(1 for r in m_all.values() for v in r.values() if v > 0) == 97
+    assert sum(1 for r in m_static.values() for v in r.values() if v > 0) == 91
 
 
 # ---------------------------------------------------------------- config & CLI
