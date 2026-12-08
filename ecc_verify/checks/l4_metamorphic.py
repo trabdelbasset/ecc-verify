@@ -106,12 +106,12 @@ def resume_equivalence(ctx) -> Result:
     if not a["ok"]:
         return Result.skip(f"baseline run failed: {a['run'].tail(300)}")
     det: dict = {}
-    # (i) the spec scenario: bounded fresh run to place, then --resume
+    # (i) the spec scenario: bounded fresh run to placement, then --resume
     case = F.new_case("xtea_resume", DESIGN, _design_dir(ctx))
     try:
-        r1 = F.run_ecc(ctx.ecc, case.root, ["run", "--from", "synthesis", "--to", "place"], ctx.cpus)
+        r1 = F.run_ecc(ctx.ecc, case.root, ["run", "--from", "synthesis", "--to", "placement"], ctx.cpus)
         if not r1.ok:
-            return Result.skip("CLI cannot do a bounded fresh run `--from synthesis --to place`: " + r1.tail(400),
+            return Result.skip("CLI cannot do a bounded fresh run `--from synthesis --to placement`: " + r1.tail(400),
                                details={"cmd": r1.args})
         r2 = F.run_ecc(ctx.ecc, case.root, ["run", "--resume"], ctx.cpus)
         steps_done = sorted(p.name for p in case.ws.glob("*_*") if (p / "output").exists())
@@ -219,20 +219,22 @@ def _gate(ctx, case) -> dict:
 def density_monotonic(ctx) -> Result:
     res = {}
     for d in (0.3, 0.8):
-        case = F.new_case(f"xtea_d{d}", DESIGN, _design_dir(ctx), {"params.place.target_density": d})
+        case = F.new_case(f"xtea_d{d}", DESIGN, _design_dir(ctx))
         try:
-            r = F.run_ecc(ctx.ecc, case.root, ["run", "--from", "synthesis", "--to", "place"], ctx.cpus)
+            F.run_ecc(ctx.ecc, case.root, ["param", "set", "place.target_density", str(d)], ctx.cpus, 60)
+            r = F.run_ecc(ctx.ecc, case.root, ["run", "--from", "synthesis", "--to", "placement"], ctx.cpus)
             if not r.ok:
                 return Result.skip("bounded fresh run failed: " + r.tail(300))
             cfg = json.loads((case.ws / "config" / "dreamplace_ecc.json").read_text())
-            pl = F.placements(F.final_def(case.ws, "place_dreamplace"))
+            pstep = "placement_dreamplace" if any(case.ws.glob("*placement_dreamplace*")) else "place_dreamplace"
+            pl = F.placements(F.final_def(case.ws, pstep))
             xs = [v[1] for v in pl.values()]
             ys = [v[2] for v in pl.values()]
-            m = F.step_metric(case.ws, "place_dreamplace", ("place_hpwl", "core_utilization", "std_cell_area", "instance_count"))
+            m = F.step_metric(case.ws, pstep, ("place_hpwl", "core_utilization", "std_cell_area", "instance_count"))
             if "place_hpwl" not in m:  # partial (bounded) runs skip the analysis refresh -> parse the log (DBU)
                 import re as _re
                 vals = _re.findall(r"unweighted hpwl\s+([0-9.Ee+-]+)",
-                                   F.step_log(case.ws, "place_dreamplace", 10**8))
+                                   F.step_log(case.ws, pstep, 10**8))
                 if vals:
                     m["place_hpwl"] = float(vals[-1]) / 1000.0
                     m["hpwl_source"] = "place.log 'unweighted hpwl' (last)"
@@ -270,16 +272,15 @@ def density_monotonic(ctx) -> Result:
 def set_override_effective(ctx) -> Result:
     case = F.new_case("xtea_set", DESIGN, _design_dir(ctx))
     try:
-        r = F.run_ecc(ctx.ecc, case.root, ["run", "--set", "place.num_threads=2", "--from", "synthesis", "--to", "place"], ctx.cpus)
-        if not r.ok:
-            r = F.run_ecc(ctx.ecc, case.root, ["run", "--set", "place.num_threads=2", "--to", "place"], ctx.cpus)
+        r = F.run_ecc(ctx.ecc, case.root, ["run", "--set", "place.num_threads=2", "--from", "synthesis", "--to", "placement"], ctx.cpus)
         if not r.ok:
             return Result.skip("CLI rejected --set on bounded fresh run: " + r.tail(300), details={"cmd": r.args})
         cfg = json.loads((case.ws / "config" / "dreamplace_ecc.json").read_text())
         rec = F.read_text(case.ws / "home" / "cli-param-overrides.json", 600)
         nt = cfg.get("num_threads")
+        pstep = "placement_dreamplace" if any(case.ws.glob("*placement_dreamplace*")) else "place_dreamplace"
         det = {"num_threads_in_config": nt, "cli_param_overrides": rec,
-               "place_log_threads": [l for l in F.step_log(case.ws, "place_dreamplace", 200000).splitlines()
+               "place_log_threads": [l for l in F.step_log(case.ws, pstep, 200000).splitlines()
                                      if "thread" in l.lower()][:5]}
         F.save_summary("L4_set_override", det)
         if nt == 2:

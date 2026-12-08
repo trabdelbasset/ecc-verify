@@ -73,10 +73,25 @@ run_one() {  # name slot
   local name="$1" slot="$2" src="$designs_dir/$1" dst="$out_root/$1" log="$out_root/$1.log"
   local lo=$(( first_cpu + slot * cpj )) hi=$(( first_cpu + (slot + 1) * cpj - 1 ))
   [[ -f "$src/ecc.toml" ]] || { echo "FAIL $name (missing $src/ecc.toml)"; return 1; }
-  rm -rf "$dst"; cp -a "$src" "$dst"
+  rm -rf "$dst"; : >"$log"
   local pin=(); (( have_taskset )) && pin=(taskset -c "$lo-$hi")
-  if CHIPCOMPILER_ICS55_PDK_ROOT="$pdk_root" PYTHONUNBUFFERED=1 OMP_NUM_THREADS="$cpj" ECC_THREADS="$cpj" \
-      "${pin[@]}" "$ecc" run --project "$dst" --workspace default --plain >"$log" 2>&1 \
+  if [[ -f "$src/prepare.sh" ]]; then
+    if ! ECC_PDK_ROOT="$pdk_root" CHIPCOMPILER_ICS55_PDK_ROOT="$pdk_root" \
+        "$ecc" init "$dst" --design-name "$name" --plain >>"$log" 2>&1; then
+      echo "FAIL $name (init, cpus $lo-$hi, log: $log)"; return 1
+    fi
+  fi
+  mkdir -p "$dst"
+  cp -a "$src/." "$dst/"
+  if [[ -f "$dst/prepare.sh" ]]; then
+    if ! (cd "$dst" && ECC_PDK_ROOT="$pdk_root" CHIPCOMPILER_ICS55_PDK_ROOT="$pdk_root" \
+        PYTHONUNBUFFERED=1 OMP_NUM_THREADS="$cpj" ECC_THREADS="$cpj" \
+        "${pin[@]}" bash ./prepare.sh "$ecc") >>"$log" 2>&1; then
+      echo "FAIL $name (prepare.sh, cpus $lo-$hi, log: $log)"; return 1
+    fi
+  fi
+  if ECC_PDK_ROOT="$pdk_root" CHIPCOMPILER_ICS55_PDK_ROOT="$pdk_root" PYTHONUNBUFFERED=1 OMP_NUM_THREADS="$cpj" ECC_THREADS="$cpj" \
+      "${pin[@]}" "$ecc" run --project "$dst" --workspace default --plain >>"$log" 2>&1 \
       && [[ -f "$dst/default/home/flow.json" ]]; then
     echo "PASS $name (cpus $lo-$hi)"
   else

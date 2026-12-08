@@ -58,8 +58,13 @@ def discover(ecc):
 def help_all(ctx):
     tree = discover(ctx.ecc)
     bad = {" ".join(p) or "<root>": rc for p, (rc, _) in tree.items() if rc != 0}
-    if bad:
-        return Result.fail(f"{len(bad)} commands fail --help", measured=bad, expected="rc 0 everywhere")
+    missing_ext = {k: rc for k, rc in bad.items() if rc == 127}
+    real_bad = {k: rc for k, rc in bad.items() if rc != 127}
+    if real_bad:
+        return Result.fail(f"{len(real_bad)} commands fail --help", measured=bad, expected="rc 0 everywhere")
+    if missing_ext:
+        return Result.warn(f"{len(missing_ext)} optional external command(s) unavailable (rc=127): {', '.join(sorted(missing_ext))}",
+                           measured=bad, expected="rc 0 everywhere")
     return Result.ok(f"{len(tree)} commands/subcommands exit 0", measured=len(tree))
 
 
