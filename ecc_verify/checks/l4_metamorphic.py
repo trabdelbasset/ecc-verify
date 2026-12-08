@@ -272,7 +272,7 @@ def density_monotonic(ctx) -> Result:
 def set_override_effective(ctx) -> Result:
     case = F.new_case("xtea_set", DESIGN, _design_dir(ctx))
     try:
-        r = F.run_ecc(ctx.ecc, case.root, ["run", "--set", "place.num_threads=2", "--from", "synthesis", "--to", "placement"], ctx.cpus)
+        r = F.run_ecc(ctx.ecc, case.root, ["run", "--set", "placement:place.num_threads=2", "--from", "synthesis", "--to", "placement"], ctx.cpus)
         if not r.ok:
             return Result.skip("CLI rejected --set on bounded fresh run: " + r.tail(300), details={"cmd": r.args})
         cfg = json.loads((case.ws / "config" / "dreamplace_ecc.json").read_text())
