@@ -275,11 +275,19 @@ def set_override_effective(ctx) -> Result:
         r = F.run_ecc(ctx.ecc, case.root, ["run", "--set", "placement:place.num_threads=2", "--from", "synthesis", "--to", "placement"], ctx.cpus)
         if not r.ok:
             return Result.skip("CLI rejected --set on bounded fresh run: " + r.tail(300), details={"cmd": r.args})
-        cfg = json.loads((case.ws / "config" / "dreamplace_ecc.json").read_text())
+        step_cfg_matches = sorted(
+            p / "config" / "dreamplace_ecc.json"
+            for p in case.ws.iterdir()
+            if p.is_dir()
+            and (p.name == "placement_dreamplace" or (p.name.endswith("_placement_dreamplace") and "macro" not in p.name))
+            and (p / "config" / "dreamplace_ecc.json").is_file()
+        )
+        cfg_path = step_cfg_matches[0] if step_cfg_matches else (case.ws / "config" / "dreamplace_ecc.json")
+        cfg = json.loads(cfg_path.read_text())
         rec = F.read_text(case.ws / "home" / "cli-param-overrides.json", 600)
         nt = cfg.get("num_threads")
-        pstep = "placement_dreamplace" if any(case.ws.glob("*placement_dreamplace*")) else "place_dreamplace"
-        det = {"num_threads_in_config": nt, "cli_param_overrides": rec,
+        pstep = "06_placement_dreamplace" if (case.ws / "06_placement_dreamplace").is_dir() else "place_dreamplace"
+        det = {"config_path": str(cfg_path), "num_threads_in_config": nt, "cli_param_overrides": rec,
                "place_log_threads": [l for l in F.step_log(case.ws, pstep, 200000).splitlines()
                                      if "thread" in l.lower()][:5]}
         F.save_summary("L4_set_override", det)
